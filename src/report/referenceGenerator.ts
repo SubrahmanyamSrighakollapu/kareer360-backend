@@ -7,7 +7,7 @@ export function reportPdfFilename(studentName: string, assessmentDate: string, r
   const safeName = studentName.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "Student";
   const parsedDate = new Date(assessmentDate);
   const date = Number.isNaN(parsedDate.getTime()) ? new Date().toISOString().slice(0, 10) : parsedDate.toISOString().slice(0, 10);
-  return `Kareer360-${safeName}-${date}-${reportId}.pdf`;
+  return `Disha360-${safeName}-${date}-${reportId}.pdf`;
 }
 
 export async function generateReferencePdf(data: ReferenceReportData, reportId: string) {

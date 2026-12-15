@@ -7,104 +7,686 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model Student {
-  id String @id @default(cuid())
-  fullName String
-  dateOfBirth DateTime
-  educationLevel String
-  institution String?
-  profession String
-  gender String
-  city String
-  country String
-  email String
-  contactNumber String
-  consentConfirmed Boolean
-  createdAt DateTime @default(now())
-  sessions AssessmentSession[]
+// ---------------------------------------------------------------------------
+// 1. Identity, Auth & Family Profiles
+// ---------------------------------------------------------------------------
+
+enum Role {
+  MEMBER
+  COUNSELLOR
+  SENIOR_COUNSELLOR
+  REFERRAL_PARTNER
+  ADMIN
+  FINANCE_ADMIN
+  CONTENT_ADMIN
+  SUPPORT_ADMIN
 }
 
+enum RelationshipType {
+  SELF
+  CHILD
+  SPOUSE
+  PARENT
+  OTHER
+}
+
+enum AgeBand {
+  AGE_8_12
+  AGE_13_17
+  AGE_18_PLUS
+}
+
+model User {
+  id               String   @id @default(cuid())
+  mobile           String   @unique
+  email            String?
+  fullName         String?
+  roles            Role[]   @default([MEMBER])
+  activeRole       Role     @default(MEMBER)
+  status           String   @default("ACTIVE") // ACTIVE | SUSPENDED | DELETED
+  profileCompleted Boolean  @default(false)
+  twoFactorEnabled Boolean  @default(false)
+  referralCodeUsed String?
+  attributedCounsellorId String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  profiles           UserProfile[]
+  authSessions       AuthSession[]
+  guardianConsents   GuardianConsent[]
+  orders             Order[]
+  counsellorProfile  Counsellor?
+  referralPartner    ReferralPartner?
+  wallets            Wallet[]
+  notifications      Notification[]
+  supportTickets     SupportTicket[]
+  auditLogs          AuditLog[]         @relation("AuditActor")
+}
+
+model UserProfile {
+  id               String           @id @default(cuid())
+  userId           String
+  fullName         String
+  relationship     RelationshipType @default(SELF)
+  dateOfBirth      DateTime
+  ageBand          AgeBand          @default(AGE_18_PLUS)
+  gender           String
+  educationLevel   String
+  institution      String?
+  profession       String
+  stream           String?
+  preferredLanguage String          @default("en")
+  careerInterests  String?
+  goals            String?
+  city             String
+  country          String           @default("India")
+  photoUrl         String?
+  isMinor          Boolean          @default(false)
+  active           Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  guardianConsents GuardianConsent[]
+  sessions         AssessmentSession[]
+  bookings         Booking[]
+  courseEnrolments CourseEnrolment[]
+}
+
+model GuardianConsent {
+  id              String   @id @default(cuid())
+  userId          String
+  profileId       String
+  guardianName    String
+  guardianMobile  String
+  policyVersion   String   @default("dpdp-2026-v1")
+  ipAddress       String?
+  consentedAt     DateTime @default(now())
+
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile         UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model OtpRequest {
+  id          String   @id @default(cuid())
+  mobile      String
+  otpHash     String
+  purpose     String   @default("LOGIN") // LOGIN | ADMIN_2FA
+  attempts    Int      @default(0)
+  resendCount Int      @default(0)
+  expiresAt   DateTime
+  verifiedAt  DateTime?
+  createdAt   DateTime @default(now())
+}
+
+model AuthSession {
+  id               String   @id @default(cuid())
+  userId           String
+  refreshTokenHash String   @unique
+  deviceLabel      String
+  ipAddress        String?
+  revokedAt        DateTime?
+  expiresAt        DateTime
+  createdAt        DateTime @default(now())
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Legacy compatibility table preserved for anonymous/migrated test sessions
+model Student {
+  id               String   @id @default(cuid())
+  fullName         String
+  dateOfBirth      DateTime
+  educationLevel   String
+  institution      String?
+  profession       String
+  gender           String
+  city             String
+  country          String
+  email            String
+  contactNumber    String
+  consentConfirmed Boolean
+  createdAt        DateTime @default(now())
+  sessions         AssessmentSession[]
+}
+
+// ---------------------------------------------------------------------------
+// 2. Assessment Engine & Versioned Hybrid Reports
+// ---------------------------------------------------------------------------
+
 model AssessmentDefinition {
-  id String @id @default(cuid())
-  version String @unique
-  title String
-  active Boolean @default(true)
-  questions Question[]
-  sessions AssessmentSession[]
+  id               String   @id @default(cuid())
+  version          String   @unique
+  slug             String?  @unique
+  title            String
+  category         String   @default("PSYCHOMETRIC") // PSYCHOMETRIC | LEARNING_STYLE | APTITUDE | INTEREST | EQ
+  description      String?
+  ageBands         AgeBand[] @default([AGE_13_17, AGE_18_PLUS])
+  durationMinutes  Int      @default(20)
+  questionCount    Int      @default(80)
+  pricePaise       Int      @default(149900)
+  scoringStrategy  String   @default("k360-2023-v1")
+  retakeDays       Int      @default(90)
+  active           Boolean  @default(true)
+  questions        Question[]
+  sessions         AssessmentSession[]
 }
 
 model Question {
-  id String @id
-  ordinal Int
-  statement String
+  id                 String @id
+  ordinal            Int
+  statement          String
+  sectionTitle       String?
+  questionType       String @default("LIKERT_4") // LIKERT_4 | VAK_3 | SINGLE_CHOICE | MULTIPLE_CHOICE | RANKING
+  optionsJson        Json?
   questionSetVersion String
-  definitionId String
-  definition AssessmentDefinition @relation(fields: [definitionId], references: [id])
-  mappings QuestionMapping[]
+  definitionId       String
+  definition         AssessmentDefinition @relation(fields: [definitionId], references: [id])
+  mappings           QuestionMapping[]
 }
 
 model QuestionMapping {
-  id String @id @default(cuid())
+  id         String   @id @default(cuid())
   questionId String
-  dimension String
-  facet String?
-  weight Float @default(1)
-  question Question @relation(fields: [questionId], references: [id])
+  dimension  String
+  facet      String?
+  weight     Float    @default(1)
+  question   Question @relation(fields: [questionId], references: [id])
 }
 
 model AssessmentSession {
-  id String @id @default(cuid())
-  accessToken String @unique
-  idempotencyKey String? @unique
-  learningStyleIdempotencyKey String? @unique
-  status String @default("IN_PROGRESS")
-  assessmentVersion String
-  questionSetVersion String
-  scoringVersion String
-  reportTemplateVersion String
-  studentId String
-  definitionId String
-  student Student @relation(fields: [studentId], references: [id])
-  definition AssessmentDefinition @relation(fields: [definitionId], references: [id])
-  answers Answer[]
-  results AssessmentResult[]
-  reports GeneratedReport[]
-  submittedAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                          String    @id @default(cuid())
+  accessToken                 String    @unique
+  idempotencyKey              String?   @unique
+  learningStyleIdempotencyKey String?   @unique
+  status                      String    @default("IN_PROGRESS") // IN_PROGRESS | PSYCHOMETRIC_COMPLETE | SUBMITTED
+  assessmentVersion           String
+  questionSetVersion          String
+  scoringVersion              String
+  reportTemplateVersion       String
+  studentId                   String
+  profileId                   String?
+  orderItemId                 String?
+  definitionId                String
+  tabSwitchCount              Int       @default(0)
+  timerEndsAt                 DateTime?
+  student                     Student      @relation(fields: [studentId], references: [id])
+  profile                     UserProfile? @relation(fields: [profileId], references: [id])
+  definition                  AssessmentDefinition @relation(fields: [definitionId], references: [id])
+  answers                     Answer[]
+  results                     AssessmentResult[]
+  reports                     GeneratedReport[]
+  submittedAt                 DateTime?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
 }
 
 model Answer {
-  id String @id @default(cuid())
-  sessionId String
+  id         String            @id @default(cuid())
+  sessionId  String
   questionId String
-  value Int
-  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  value      Int
+  session    AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   @@unique([sessionId, questionId])
 }
 
 model AssessmentResult {
-  id String @id @default(cuid())
-  sessionId String
-  kind String
-  snapshot Json
+  id             String            @id @default(cuid())
+  sessionId      String
+  kind           String
+  snapshot       Json
   scoringVersion String
-  createdAt DateTime @default(now())
-  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  createdAt      DateTime          @default(now())
+  session        AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   @@unique([sessionId, kind])
 }
 
 model GeneratedReport {
-  id String @id @default(cuid())
-  sessionId String
-  kind String
-  accessToken String @unique
-  status String @default("PENDING")
-  storagePath String?
-  errorMessage String?
-  templateVersion String
+  id                String            @id @default(cuid())
+  sessionId         String
+  kind              String
+  versionNumber     Int               @default(1)
+  includesRemarks   Boolean           @default(false)
+  accessToken       String            @unique
+  shareToken        String?           @unique
+  shareExpiresAt    DateTime?
+  status            String            @default("PENDING") // GENERATING | READY | FAILED
+  storagePath       String?
+  s3Key             String?
+  errorMessage      String?
+  templateVersion   String
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  session           AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([sessionId, kind, versionNumber])
+}
+
+// ---------------------------------------------------------------------------
+// 3. Plans, Orders, Sandbox/Gateway Payments & Coupons
+// ---------------------------------------------------------------------------
+
+model Plan {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  planType    String   // SINGLE_TEST | BUNDLE | FAMILY_PLAN | TEST_COUNSELLING
+  description String
+  pricePaise  Int
+  maxProfiles Int      @default(1)
+  includesCounselling Boolean @default(false)
+  testSlugs   String[]
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model Order {
+  id                     String   @id @default(cuid())
+  orderNumber            String   @unique
+  userId                 String
+  profileId              String?
+  status                 String   @default("CREATED") // CREATED | PAID | FAILED | REFUNDED
+  subtotalPaise          Int
+  discountPaise          Int      @default(0)
+  taxPaise               Int      @default(0)
+  totalPaise             Int
+  couponId               String?
+  attributedCounsellorId String?
+  referralPartnerId      String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  user                   User     @relation(fields: [userId], references: [id])
+  items                  OrderItem[]
+  payments               Payment[]
+  invoice                Invoice?
+}
+
+model OrderItem {
+  id          String   @id @default(cuid())
+  orderId     String
+  itemType    String   // TEST | PLAN | COUNSELLING | COURSE
+  referenceId String
+  title       String
+  pricePaise  Int
+  profileId   String?
+  consumedAt  DateTime?
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Payment {
+  id               String   @id @default(cuid())
+  orderId          String
+  provider         String   @default("SANDBOX") // SANDBOX | RAZORPAY | CASHFREE
+  providerOrderId  String?
+  providerPaymentId String?
+  status           String   @default("PENDING") // PENDING | CAPTURED | FAILED | REFUNDED
+  amountPaise      Int
+  webhookPayload   Json?
+  capturedAt       DateTime?
+  createdAt        DateTime @default(now())
+  order            Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Invoice {
+  id            String   @id @default(cuid())
+  orderId       String   @unique
+  invoiceNumber String   @unique
+  gstNumber     String?
+  subtotalPaise Int
+  gstPaise      Int
+  totalPaise    Int
+  issuedAt      DateTime @default(now())
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Coupon {
+  id                  String   @id @default(cuid())
+  code                String   @unique
+  discountType        String   // PERCENT | FLAT | FREE_TEST
+  value               Int
+  maxDiscountPaise    Int?
+  minCartPaise        Int      @default(0)
+  firstOrderOnly      Boolean  @default(false)
+  stackable           Boolean  @default(false)
+  usageLimit          Int?
+  perUserLimit        Int      @default(1)
+  usedCount           Int      @default(0)
+  validFrom           DateTime
+  validTo             DateTime
+  counsellorId        String?
+  referralPartnerId   String?
+  active              Boolean  @default(true)
+  redemptions         CouponRedemption[]
+}
+
+model CouponRedemption {
+  id         String   @id @default(cuid())
+  couponId   String
+  userId     String
+  orderId    String
+  redeemedAt DateTime @default(now())
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Counsellors, Slots, Bookings, Escalations & Tiers
+// ---------------------------------------------------------------------------
+
+model Counsellor {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  isSenior             Boolean  @default(false)
+  tier                 String   @default("BRONZE") // BRONZE | SILVER | GOLD
+  tierScore            Float    @default(60)
+  averageRating        Float    @default(0)
+  reviewCount          Int      @default(0)
+  bio                  String?
+  qualifications       String?
+  experienceYears      Int      @default(0)
+  specialisations      String[]
+  languages            String[] @default(["English"])
+  onboardingStatus     String   @default("PENDING") // PENDING | IN_REVIEW | ACTIVE | SUSPENDED
+  kycStatus            String   @default("PENDING") // PENDING | VERIFIED | REJECTED
+  agreementVersion     String?
+  agreementAcceptedAt  DateTime?
+  inductionPassed      Boolean  @default(false)
+  sessionFeePaise      Int      @default(99900)
+  bufferMinutes        Int      @default(15)
+  maxSessionsPerDay    Int      @default(6)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kyc                  CounsellorKyc?
+  slots                CounsellorSlot[]
+  bookings             Booking[]
+  invitations          StudentInvitation[]
+  tierHistory          TierHistory[]
+}
+
+model CounsellorKyc {
+  id              String   @id @default(cuid())
+  counsellorId    String   @unique
+  panMasked       String
+  aadhaarMasked   String
+  address         String
+  bankAccountMask String
+  ifscCode        String
+  upiId           String?
+  verifiedAt      DateTime?
+  counsellor      Counsellor @relation(fields: [counsellorId], references: [id], onDelete: Cascade)
+}
+
+model CounsellorSlot {
+  id           String   @id @default(cuid())
+  counsellorId String
+  startsAt     DateTime
+  endsAt       DateTime
+  status       String   @default("AVAILABLE") // AVAILABLE | HELD | BOOKED | BLOCKED
+  heldUntil    DateTime?
+  heldByUserId String?
+  counsellor   Counsellor @relation(fields: [counsellorId], references: [id], onDelete: Cascade)
+  booking      Booking?
+}
+
+model Booking {
+  id            String   @id @default(cuid())
+  counsellorId  String
+  slotId        String   @unique
+  profileId     String
+  bookedByUserId String
+  sessionId     String?
+  status        String   @default("CONFIRMED") // CONFIRMED | COMPLETED | CANCELLED | NO_SHOW
+  meetingLink   String
+  meetingProvider String @default("SANDBOX_MEET")
+  rescheduleCount Int    @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  counsellor    Counsellor     @relation(fields: [counsellorId], references: [id])
+  slot          CounsellorSlot @relation(fields: [slotId], references: [id])
+  profile       UserProfile    @relation(fields: [profileId], references: [id])
+  notes         SessionNote[]
+  escalations   Escalation[]
+  review        Review?
+}
+
+model SessionNote {
+  id          String   @id @default(cuid())
+  bookingId   String
+  authorUserId String
+  summary     String
+  actionPlan  String
+  remarks     String
+  createdAt   DateTime @default(now())
+  booking     Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model Escalation {
+  id                 String   @id @default(cuid())
+  bookingId          String
+  counsellorId       String
+  seniorCounsellorId String
+  reason             String
+  requestNote        String
+  seniorComments     String?
+  splitPercentSenior Int      @default(35)
+  status             String   @default("PENDING") // PENDING | ACCEPTED | DECLINED | RESOLVED
+  createdAt          DateTime @default(now())
+  resolvedAt         DateTime?
+  booking            Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model Review {
+  id           String   @id @default(cuid())
+  bookingId    String   @unique
+  counsellorId String
+  userId       String
+  rating       Int
+  comment      String?
+  flagged      Boolean  @default(false)
+  moderationStatus String @default("APPROVED") // APPROVED | FLAGGED | HIDDEN
+  createdAt    DateTime @default(now())
+  booking      Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model StudentInvitation {
+  id             String   @id @default(cuid())
+  counsellorId   String
+  studentName    String
+  studentMobile  String
+  inviteCode     String   @unique
+  channel        String   @default("LINK") // LINK | WHATSAPP | SMS | CSV
+  status         String   @default("SENT") // SENT | OPENED | REGISTERED | PAID | TEST_COMPLETED | COUNSELLED
+  registeredUserId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  counsellor     Counsellor @relation(fields: [counsellorId], references: [id], onDelete: Cascade)
+}
+
+model TierHistory {
+  id           String   @id @default(cuid())
+  counsellorId String
+  previousTier String
+  newTier      String
+  score        Float
+  reason       String
+  createdAt    DateTime @default(now())
+  counsellor   Counsellor @relation(fields: [counsellorId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Courses, Counsellor Training & Certificates
+// ---------------------------------------------------------------------------
+
+model Course {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  category    String
+  audience    String   // MEMBERS_ONLY | COUNSELLORS_ONLY | BOTH
+  description String
+  isMandatory Boolean  @default(false)
+  pricePaise  Int      @default(0)
+  passMarkPct Int      @default(70)
+  published   Boolean  @default(true)
+  modules     Module[]
+  enrolments  CourseEnrolment[]
+}
+
+model Module {
+  id       String   @id @default(cuid())
+  courseId String
+  ordinal  Int
+  title    String
+  course   Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons  Lesson[]
+}
+
+model Lesson {
+  id          String @id @default(cuid())
+  moduleId    String
+  ordinal     Int
+  title       String
+  contentType String // VIDEO | PDF | QUIZ | TEXT
+  durationMin Int    @default(10)
+  mediaRef    String?
+  module      Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+}
+
+model CourseEnrolment {
+  id               String   @id @default(cuid())
+  courseId         String
+  userId           String
+  profileId        String?
+  completedLessons String[]
+  quizScorePct     Int?
+  status           String   @default("IN_PROGRESS") // IN_PROGRESS | COMPLETED
+  certificateCode  String?  @unique
+  completedAt      DateTime?
+  createdAt        DateTime @default(now())
+  course           Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  profile          UserProfile? @relation(fields: [profileId], references: [id])
+}
+
+// ---------------------------------------------------------------------------
+// 6. Referral Partners, Commission Rules, Dual Wallets & Ledger
+// ---------------------------------------------------------------------------
+
+model ReferralPartner {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  partnerCode     String   @unique
+  organization    String?
+  kycStatus       String   @default("PENDING") // PENDING | VERIFIED
+  commissionPct   Float    @default(15)
+  totalClicks     Int      @default(0)
+  createdAt       DateTime @default(now())
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referrals       ReferralAttribution[]
+}
+
+model ReferralAttribution {
+  id               String   @id @default(cuid())
+  partnerId        String
+  referredUserId   String
+  status           String   @default("SIGNED_UP") // SIGNED_UP | PAID
+  attributedAt     DateTime @default(now())
+  expiresAt        DateTime
+  partner          ReferralPartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+}
+
+model CommissionRule {
+  id              String   @id @default(cuid())
+  scope           String   // GLOBAL | TIER | TEST | COUNSELLOR | PARTNER
+  targetKey       String?
+  percent         Float
+  escalationSplit Float    @default(35)
+  effectiveFrom   DateTime @default(now())
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+}
+
+model Wallet {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  lienBalancePaise Int      @default(0)
+  mainBalancePaise Int      @default(0)
+  lifetimePaise    Int      @default(0)
+  updatedAt        DateTime @updatedAt
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ledgerEntries    WalletLedger[]
+  payouts          Payout[]
+}
+
+model WalletLedger {
+  id                  String   @id @default(cuid())
+  walletId            String
+  bucket              String   // LIEN | MAIN
+  entryType           String   // COMMISSION_CREDIT | LIEN_RELEASE | PAYOUT | REVERSAL | ADJUSTMENT
+  orderId             String?
+  studentReference    String?
+  amountPaise         Int
+  balanceBeforePaise  Int
+  balanceAfterPaise   Int
+  status              String   @default("POSTED") // POSTED | REVERSED
+  note                String?
+  createdAt           DateTime @default(now())
+  wallet              Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+}
+
+model Payout {
+  id             String   @id @default(cuid())
+  walletId       String
+  amountPaise    Int
+  tdsPaise       Int      @default(0)
+  netPaise       Int
+  status         String   @default("REQUESTED") // REQUESTED | INITIATED | PROCESSED | FAILED | REVERSED
+  providerRef    String?
+  destination    String
+  requestedAt    DateTime @default(now())
+  processedAt    DateTime?
+  wallet         Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// 7. Notifications, Settings, Tickets & Audit Logs
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  channel   String   @default("IN_APP") // IN_APP | SMS | EMAIL | WHATSAPP
+  title     String
+  body      String
+  readAt    DateTime?
   createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model SupportTicket {
+  id        String   @id @default(cuid())
+  userId    String
+  subject   String
+  message   String
+  status    String   @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     Json
   updatedAt DateTime @updatedAt
-  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  @@unique([sessionId, kind])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  actor       User?    @relation("AuditActor", fields: [actorUserId], references: [id])
 }
